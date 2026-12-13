@@ -1,0 +1,13 @@
+﻿node_modules/
+.expo/
+dist/
+build/
+bin/
+obj/
+__pycache__/
+venv/
+.env
+*.local
+.DS_Store
+.vscode/
+.idea/
