@@ -12,29 +12,53 @@ import {
   Modal,
   Platform,
   Alert,
+  Image,
 } from 'react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import * as ImagePicker from 'expo-image-picker';
+
+const STORAGE_KEY = '@babyswap_state_v3';
+const API_URL = 'http://localhost:4000';
 
 const COLORS = {
-  primary: '#1E6F63',
-  primaryDark: '#155249',
-  primaryLight: '#E3F2EF',
-  secondary: '#E88D4F',
-  secondaryLight: '#FDF1E7',
-  indigo: '#4338CA',
+  primary: '#145A50',
+  primaryDark: '#0D3F38',
+  primaryLight: '#E6F1EF',
+  secondary: '#C86D3B',
+  secondaryLight: '#FBF0E9',
+  indigo: '#3730A3',
   indigoLight: '#EEF2FF',
-  danger: '#DC2626',
-  bg: '#F4F7F6',
+  danger: '#B91C1C',
+  dangerLight: '#FEE2E2',
+  warning: '#B45309',
+  warningLight: '#FEF3C7',
+  bg: '#F6F8F7',
   surface: '#FFFFFF',
-  surfaceAlt: '#F9FBFA',
-  text: '#0F172A',
-  textSub: '#475569',
-  muted: '#94A3B8',
-  border: '#E2E8F0',
+  surfaceAlt: '#F1F5F4',
+  text: '#111827',
+  textSub: '#4B5563',
+  muted: '#6B7280',
+  border: '#E4EAE8',
 };
 
 const SIZES = ['Tout', 'Naissance', '3M', '6M', '12M', '18M', '24M'];
 const CATEGORIES = ['Tout', 'Bodys & Pyjamas', 'Ensembles', 'Manteaux', 'Accessoires'];
 const CONDITIONS = ['Neuf avec étiquette', 'Très bon état', 'Bon état'];
+
+const SAMPLE_PHOTOS = [
+  {
+    label: 'Bodys coton',
+    uri: 'https://images.unsplash.com/photo-1522771930-78848d9293e8?auto=format&fit=crop&w=800&q=75',
+  },
+  {
+    label: 'Pyjama bébé',
+    uri: 'https://images.unsplash.com/photo-1519689680058-324335c77eba?auto=format&fit=crop&w=800&q=75',
+  },
+  {
+    label: 'Manteau chaud',
+    uri: 'https://images.unsplash.com/photo-1515488042361-ee00e0ddd4e4?auto=format&fit=crop&w=800&q=75',
+  },
+];
 
 const CITY_LOCS = {
   Nouaceur: { lat: 33.3676, lon: -7.5698 },
@@ -56,9 +80,12 @@ const INITIAL_ITEMS = [
     lat: 33.5867,
     lon: -7.6327,
     seller: 'Salma M.',
-    sellerRating: '4.9',
+    sellerRating: 4.9,
+    reviewCount: 12,
     isBundle: true,
     category: 'Bodys & Pyjamas',
+    status: 'Disponible',
+    photoUri: SAMPLE_PHOTOS[0].uri,
     createdAt: 5,
   },
   {
@@ -73,9 +100,12 @@ const INITIAL_ITEMS = [
     lat: 33.5912,
     lon: -7.6758,
     seller: 'Yasmine K.',
-    sellerRating: '5.0',
+    sellerRating: 5.0,
+    reviewCount: 8,
     isBundle: false,
     category: 'Bodys & Pyjamas',
+    status: 'Disponible',
+    photoUri: SAMPLE_PHOTOS[1].uri,
     createdAt: 4,
   },
   {
@@ -90,26 +120,32 @@ const INITIAL_ITEMS = [
     lat: 33.3676,
     lon: -7.5698,
     seller: 'Nadia B.',
-    sellerRating: '4.8',
+    sellerRating: 4.8,
+    reviewCount: 15,
     isBundle: true,
     category: 'Manteaux',
+    status: 'Disponible',
+    photoUri: SAMPLE_PHOTOS[2].uri,
     createdAt: 3,
   },
   {
     id: '4',
-    title: 'Combinaison pilote 6 mois',
-    description: 'Doublure douce, idéale pour les sorties matinales à Nouaceur.',
+    title: 'Gigoteuse coton léger 6-12 mois',
+    description: 'Idéale pour la mi-saison, fermeture éclair latérale.',
     size: '6M',
-    price: 110,
+    price: 80,
     condition: 'Très bon état',
     city: 'Nouaceur',
-    district: 'Bouskoura / Nouaceur',
-    lat: 33.354,
-    lon: -7.582,
-    seller: 'Karima A.',
-    sellerRating: '4.9',
+    district: 'Centre',
+    lat: 33.369,
+    lon: -7.571,
+    seller: 'Parent BabySwap',
+    sellerRating: 5.0,
+    reviewCount: 4,
     isBundle: false,
-    category: 'Manteaux',
+    category: 'Accessoires',
+    status: 'Disponible',
+    photoUri: null,
     createdAt: 2,
   },
   {
@@ -124,16 +160,19 @@ const INITIAL_ITEMS = [
     lat: 33.9981,
     lon: -6.8498,
     seller: 'Imane T.',
-    sellerRating: '4.7',
+    sellerRating: 4.7,
+    reviewCount: 6,
     isBundle: false,
     category: 'Ensembles',
+    status: 'Disponible',
+    photoUri: null,
     createdAt: 1,
   },
 ];
 
 const QUICK_REPLIES = [
   'Bonjour ! Cet article est-il toujours disponible ?',
-  'Bonjour, est-ce possible de faire un lot avec d’autres vêtements ?',
+  'On peut faire un échange (troc) ?',
   'On peut se retrouver aujourd’hui dans le quartier ?',
 ];
 
@@ -159,7 +198,31 @@ function scoreItem(item, profile, userLoc) {
   return { ...item, distanceKm: dist, matchScore: Math.min(score, 99) };
 }
 
-// Carte interactive Web (Leaflet via iframe HTML sans dépendance externe cassée)
+function normalizeBackendItem(raw, index = 0) {
+  const cityName = raw.city || 'Nouaceur';
+  const baseLoc = CITY_LOCS[cityName] || CITY_LOCS.Nouaceur;
+  return {
+    id: String(raw.id),
+    title: raw.title,
+    description: raw.description || 'Article prêt pour une seconde vie.',
+    size: raw.size || '6M',
+    price: Number(raw.price) || 0,
+    condition: raw.condition || 'Très bon état',
+    city: cityName,
+    district: raw.district || 'Centre',
+    lat: typeof raw.lat === 'number' ? raw.lat : baseLoc.lat + (index % 5) * 0.002,
+    lon: typeof raw.lon === 'number' ? raw.lon : baseLoc.lon + (index % 5) * 0.002,
+    seller: raw.seller || 'Parent BabySwap',
+    sellerRating: Number(raw.sellerRating) || 5.0,
+    reviewCount: Number(raw.reviewCount) || 1,
+    isBundle: Boolean(raw.isBundle),
+    category: raw.category || 'Bodys & Pyjamas',
+    status: raw.status || 'Disponible',
+    photoUri: raw.photoUri || null,
+    createdAt: typeof raw.createdAt === 'number' ? raw.createdAt : 100 - index,
+  };
+}
+
 function CityLeafletMap({ center, items, focusedItem, onSelectItem }) {
   const mapRef = useRef(null);
 
@@ -172,6 +235,7 @@ function CityLeafletMap({ center, items, focusedItem, onSelectItem }) {
         size: it.size,
         city: it.city,
         district: it.district,
+        status: it.status,
         lat: it.lat,
         lon: it.lon,
       }))
@@ -189,10 +253,10 @@ function CityLeafletMap({ center, items, focusedItem, onSelectItem }) {
           <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
           <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
           <style>
-            html, body, #map { margin: 0; padding: 0; width: 100%; height: 100%; font-family: sans-serif; }
+            html, body, #map { margin: 0; padding: 0; width: 100%; height: 100%; font-family: -apple-system, BlinkMacSystemFont, sans-serif; }
             .pin-btn {
-              background: #1E6F63; color: #fff; border: none; padding: 5px 9px;
-              border-radius: 6px; cursor: pointer; font-weight: 700; margin-top: 6px;
+              background: #145A50; color: #fff; border: none; padding: 6px 10px;
+              border-radius: 8px; cursor: pointer; font-weight: 700; margin-top: 6px;
             }
           </style>
         </head>
@@ -205,16 +269,16 @@ function CityLeafletMap({ center, items, focusedItem, onSelectItem }) {
             }).addTo(map);
 
             L.circleMarker([${center.lat}, ${center.lon}], {
-              radius: 8, color: '#4338CA', fillColor: '#4338CA', fillOpacity: 0.9
+              radius: 8, color: '#3730A3', fillColor: '#3730A3', fillOpacity: 0.9
             }).addTo(map).bindPopup('<b>Votre ville</b>');
 
             const markersData = ${safeItems};
             markersData.forEach((m) => {
               const marker = L.marker([m.lat, m.lon]).addTo(map);
-              const html = '<div><b>' + m.title + '</b><br/>' +
+              const html = '<div><b>' + m.title + '</b> (' + m.status + ')<br/>' +
                 m.price + ' MAD • Taille ' + m.size + '<br/>' +
                 '<small>' + m.city + ' — ' + m.district + '</small><br/>' +
-                '<button class="pin-btn" onclick="window.parent.postMessage({type:\\'SELECT_ITEM\\',id:\\'' + m.id + '\\'},\\'*\\')">Voir / Contacter</button></div>';
+                '<button class="pin-btn" onclick="window.parent.postMessage({type:\\'SELECT_ITEM\\',id:\\'' + m.id + '\\'},\\'*\\')">Voir / Troquer / Chat</button></div>';
               marker.bindPopup(html);
               if (${focusedItem ? `'${focusedItem.id}'` : 'null'} === m.id) {
                 marker.openPopup();
@@ -238,9 +302,7 @@ function CityLeafletMap({ center, items, focusedItem, onSelectItem }) {
     return () => window.removeEventListener('message', handleMsg);
   }, [items, onSelectItem]);
 
-  if (Platform.OS !== 'web') {
-    return null;
-  }
+  if (Platform.OS !== 'web') return null;
 
   return (
     <View style={styles.mapBox}>
@@ -255,6 +317,8 @@ function CityLeafletMap({ center, items, focusedItem, onSelectItem }) {
 }
 
 export default function App() {
+  const [hydrated, setHydrated] = useState(false);
+  const [apiConnected, setApiConnected] = useState(false);
   const [tab, setTab] = useState('explorer');
   const [items, setItems] = useState(INITIAL_ITEMS);
   const [bundle, setBundle] = useState([]);
@@ -262,18 +326,26 @@ export default function App() {
   const [selectedItem, setSelectedItem] = useState(null);
   const [focusedMapItem, setFocusedMapItem] = useState(null);
 
-  // Messagerie entre parents
+  const [swapTargetItem, setSwapTargetItem] = useState(null);
+  const [selectedMySwapId, setSelectedMySwapId] = useState(null);
+  const [swapCashTopUp, setSwapCashTopUp] = useState('0');
+
+  const [reviewItem, setReviewItem] = useState(null);
+  const [reviewStars, setReviewStars] = useState(5);
+  const [reviewComment, setReviewComment] = useState('');
+
   const [conversations, setConversations] = useState([
     {
       id: 'conv-1',
       seller: 'Nadia B.',
+      itemId: '3',
       itemTitle: 'Manteau hiver doublé polaire + bonnet',
       itemPrice: 140,
       messages: [
         {
           id: 'm1',
           sender: 'Nadia B.',
-          text: 'Bonjour ! N’hésitez pas si vous avez des questions sur ce manteau.',
+          text: 'Bonjour ! Disponible pour vente ou échange contre taille 18M.',
           time: '14:20',
         },
       ],
@@ -282,7 +354,6 @@ export default function App() {
   const [activeConvId, setActiveConvId] = useState(null);
   const [chatInput, setChatInput] = useState('');
 
-  // Filtres Explorer & Carte ville
   const [selectedSize, setSelectedSize] = useState('Tout');
   const [selectedCategory, setSelectedCategory] = useState('Tout');
   const [sortBy, setSortBy] = useState('recent');
@@ -290,15 +361,15 @@ export default function App() {
   const [search, setSearch] = useState('');
   const [onlyMyCityOnMap, setOnlyMyCityOnMap] = useState(true);
 
-  // Profil parent (définit la ville active)
   const [profile, setProfile] = useState({
     parentName: 'Parent BabySwap',
+    email: 'parent@babyswap.ma',
     city: 'Nouaceur',
     babySize: '6M',
     maxBudget: 150,
+    loggedIn: true,
   });
 
-  // Formulaire ajout
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
   const [price, setPrice] = useState('');
@@ -308,12 +379,88 @@ export default function App() {
   const [category, setCategory] = useState('Bodys & Pyjamas');
   const [condition, setCondition] = useState('Très bon état');
   const [isBundle, setIsBundle] = useState(false);
+  const [photoUri, setPhotoUri] = useState(null);
+
+  useEffect(() => {
+    (async () => {
+      try {
+        const raw = await AsyncStorage.getItem(STORAGE_KEY);
+        if (raw) {
+          const saved = JSON.parse(raw);
+          if (saved.items) setItems(saved.items);
+          if (saved.favorites) setFavorites(saved.favorites);
+          if (saved.conversations) setConversations(saved.conversations);
+          if (saved.profile) setProfile(saved.profile);
+          if (saved.bundle) setBundle(saved.bundle);
+        }
+      } catch {
+        // Ignore erreur lecture locale
+      }
+
+      try {
+        const res = await fetch(`${API_URL}/items`);
+        if (res.ok) {
+          const remoteItems = await res.json();
+          if (Array.isArray(remoteItems) && remoteItems.length > 0) {
+            setItems(remoteItems.map((it, idx) => normalizeBackendItem(it, idx)));
+          }
+          setApiConnected(true);
+        } else {
+          setApiConnected(false);
+        }
+      } catch {
+        setApiConnected(false);
+      } finally {
+        setHydrated(true);
+      }
+    })();
+  }, []);
+
+  useEffect(() => {
+    if (!hydrated) return;
+    AsyncStorage.setItem(
+      STORAGE_KEY,
+      JSON.stringify({ items, favorites, conversations, profile, bundle })
+    ).catch(() => {});
+  }, [hydrated, items, favorites, conversations, profile, bundle]);
+
+  const pickPhotoFromDevice = async () => {
+    const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
+    if (!permission.granted) {
+      Alert.alert(
+        'Permission requise',
+        'Autorisez l’accès aux photos pour ajouter une image à votre annonce.'
+      );
+      return;
+    }
+
+    const result = await ImagePicker.launchImageLibraryAsync({
+      mediaTypes: ImagePicker.MediaTypeOptions.Images,
+      allowsEditing: true,
+      aspect: [4, 3],
+      quality: 0.75,
+    });
+
+    if (!result.canceled && result.assets && result.assets[0]) {
+      setPhotoUri(result.assets[0].uri);
+    }
+  };
 
   const userLoc = CITY_LOCS[profile.city] || CITY_LOCS.Nouaceur;
 
   const enriched = useMemo(
     () => items.map((it) => scoreItem(it, profile, userLoc)),
     [items, profile, userLoc]
+  );
+
+  const myAvailableItems = useMemo(
+    () =>
+      enriched.filter(
+        (it) =>
+          it.seller.toLowerCase() === profile.parentName.toLowerCase() &&
+          it.status === 'Disponible'
+      ),
+    [enriched, profile.parentName]
   );
 
   const filteredExplorer = useMemo(() => {
@@ -338,17 +485,18 @@ export default function App() {
     return list;
   }, [enriched, selectedSize, selectedCategory, onlyFavorites, favorites, search, sortBy]);
 
-  // Articles de la ville (ou toutes villes si désactivé)
   const mapItems = useMemo(() => {
     const base = onlyMyCityOnMap
-      ? enriched.filter(
-          (it) => it.city.toLowerCase() === profile.city.toLowerCase()
-        )
+      ? enriched.filter((it) => it.city.toLowerCase() === profile.city.toLowerCase())
       : enriched;
     return [...base].sort((a, b) => a.distanceKm - b.distanceKm);
   }, [enriched, onlyMyCityOnMap, profile.city]);
 
   const toggleBundle = (item) => {
+    if (item.status !== 'Disponible') {
+      Alert.alert('Indisponible', 'Cet article est déjà réservé ou terminé.');
+      return;
+    }
     setBundle((prev) =>
       prev.some((x) => x.id === item.id)
         ? prev.filter((x) => x.id !== item.id)
@@ -362,32 +510,146 @@ export default function App() {
     );
   };
 
-  const openChatWithSeller = (item) => {
-    const existing = conversations.find(
-      (c) => c.seller === item.seller && c.itemTitle === item.title
+  const updateItemStatus = async (itemId, newStatus) => {
+    setItems((prev) =>
+      prev.map((it) => (it.id === itemId ? { ...it, status: newStatus } : it))
     );
-    if (existing) {
-      setActiveConvId(existing.id);
-    } else {
-      const newConv = {
-        id: 'conv-' + Date.now(),
-        seller: item.seller,
-        itemTitle: item.title,
-        itemPrice: item.price,
-        messages: [
-          {
-            id: 'welcome-' + Date.now(),
-            sender: item.seller,
-            text: `Bonjour ! Je suis ${item.seller} (${item.city} - ${item.district}). Posez-moi vos questions sur « ${item.title} ».`,
-            time: 'Maintenant',
-          },
-        ],
-      };
-      setConversations((prev) => [newConv, ...prev]);
-      setActiveConvId(newConv.id);
+    try {
+      const res = await fetch(`${API_URL}/items/${itemId}/status`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ status: newStatus }),
+      });
+      if (res.ok) setApiConnected(true);
+    } catch {
+      setApiConnected(false);
     }
+  };
+
+  const ensureConversation = (item) => {
+    const existing = conversations.find(
+      (c) => c.seller === item.seller && c.itemId === item.id
+    );
+    if (existing) return existing.id;
+
+    const newId = 'conv-' + Date.now();
+    const newConv = {
+      id: newId,
+      seller: item.seller,
+      itemId: item.id,
+      itemTitle: item.title,
+      itemPrice: item.price,
+      messages: [
+        {
+          id: 'welcome-' + Date.now(),
+          sender: item.seller,
+          text: `Bonjour ! Je suis ${item.seller} (${item.city} - ${item.district}). Posez-moi vos questions sur « ${item.title} ».`,
+          time: 'Maintenant',
+        },
+      ],
+    };
+    setConversations((prev) => [newConv, ...prev]);
+    return newId;
+  };
+
+  const openChatWithSeller = (item) => {
+    const convId = ensureConversation(item);
+    setActiveConvId(convId);
     setSelectedItem(null);
     setTab('messages');
+  };
+
+  const openSwapModal = (item) => {
+    if (item.status !== 'Disponible') {
+      Alert.alert('Indisponible', 'Cet article est déjà réservé.');
+      return;
+    }
+    if (myAvailableItems.length === 0) {
+      Alert.alert(
+        'Aucun article à échanger',
+        'Publie d’abord au moins un vêtement dans « Ajouter » pour pouvoir le proposer en troc.'
+      );
+      return;
+    }
+    setSwapTargetItem(item);
+    setSelectedMySwapId(myAvailableItems[0].id);
+    setSwapCashTopUp('0');
+    setSelectedItem(null);
+  };
+
+  const submitSwapOffer = async () => {
+    if (!swapTargetItem || !selectedMySwapId) return;
+    const offeredItem = myAvailableItems.find((x) => x.id === selectedMySwapId);
+    if (!offeredItem) return;
+
+    const convId = ensureConversation(swapTargetItem);
+    const cash = Number(swapCashTopUp) || 0;
+    const now = new Date();
+    const timeStr = `${String(now.getHours()).padStart(2, '0')}:${String(
+      now.getMinutes()
+    ).padStart(2, '0')}`;
+
+    const offerMsg = {
+      id: 'offer-' + Date.now(),
+      sender: 'Vous',
+      type: 'swap_offer',
+      text: `Proposition de troc : « ${offeredItem.title} » (${offeredItem.size})${
+        cash > 0 ? ` + ${cash} MAD` : ''
+      } contre « ${swapTargetItem.title} ».`,
+      swapData: {
+        targetItemId: swapTargetItem.id,
+        targetTitle: swapTargetItem.title,
+        offeredItemId: offeredItem.id,
+        offeredTitle: offeredItem.title,
+        cashTopUp: cash,
+        status: 'En attente',
+      },
+      time: timeStr,
+    };
+
+    setConversations((prev) =>
+      prev.map((c) => (c.id === convId ? { ...c, messages: [...c.messages, offerMsg] } : c))
+    );
+    setSwapTargetItem(null);
+    setActiveConvId(convId);
+    setTab('messages');
+
+    try {
+      await fetch(`${API_URL}/swaps`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          targetItemId: swapTargetItem.id,
+          offeredItemId: offeredItem.id,
+          cashTopUp: cash,
+          note: offerMsg.text,
+        }),
+      });
+    } catch {
+      // Garde l'offre côté local si le serveur est hors ligne
+    }
+  };
+
+  const respondToSwapOffer = (convId, msgId, decision) => {
+    setConversations((prev) =>
+      prev.map((c) => {
+        if (c.id !== convId) return c;
+        return {
+          ...c,
+          messages: c.messages.map((m) => {
+            if (m.id !== msgId || !m.swapData) return m;
+            if (decision === 'Acceptée') {
+              updateItemStatus(m.swapData.targetItemId, 'Réservé');
+              updateItemStatus(m.swapData.offeredItemId, 'Réservé');
+            }
+            return {
+              ...m,
+              swapData: { ...m.swapData, status: decision },
+            };
+          }),
+        };
+      })
+    );
   };
 
   const sendMessage = (customText) => {
@@ -419,36 +681,76 @@ export default function App() {
     if (!customText) setChatInput('');
   };
 
-  const publishItem = () => {
+  const publishItem = async () => {
     if (!title.trim() || !price.trim()) {
       Alert.alert('Champs requis', 'Ajoute un titre et un prix.');
       return;
     }
-    const baseLoc = CITY_LOCS[city.trim()] || userLoc;
-    const newItem = {
-      id: Date.now().toString(),
+    const targetCity = city.trim() || profile.city;
+    const baseLoc = CITY_LOCS[targetCity] || userLoc;
+    const payload = {
       title: title.trim(),
       description:
         description.trim() || 'Article en excellent état, prêt pour une seconde vie.',
       size,
       price: Number(price),
       condition,
-      city: city.trim() || profile.city,
+      city: targetCity,
       district: district.trim() || 'Centre',
       lat: baseLoc.lat + (Math.random() - 0.5) * 0.015,
       lon: baseLoc.lon + (Math.random() - 0.5) * 0.015,
       seller: profile.parentName,
-      sellerRating: '5.0',
       isBundle,
       category,
-      createdAt: items.length + 10,
+      photoUri,
     };
 
-    setItems((prev) => [newItem, ...prev]);
+    let created = normalizeBackendItem(
+      { ...payload, id: Date.now().toString(), status: 'Disponible' },
+      0
+    );
+
+    try {
+      const res = await fetch(`${API_URL}/items`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      if (res.ok) {
+        const savedRemote = await res.json();
+        created = normalizeBackendItem(savedRemote, 0);
+        setApiConnected(true);
+      }
+    } catch {
+      setApiConnected(false);
+    }
+
+    setItems((prev) => [created, ...prev]);
     setTitle('');
     setDescription('');
     setPrice('');
+    setPhotoUri(null);
     setTab('explorer');
+  };
+
+  const submitReview = () => {
+    if (!reviewItem) return;
+    setItems((prev) =>
+      prev.map((it) => {
+        if (it.seller !== reviewItem.seller) return it;
+        const count = (it.reviewCount || 1) + 1;
+        const avg = Number(
+          (((it.sellerRating || 5) * (count - 1) + reviewStars) / count).toFixed(1)
+        );
+        return { ...it, sellerRating: avg, reviewCount: count };
+      })
+    );
+    Alert.alert(
+      'Merci pour votre avis !',
+      `Note de ${reviewStars} ★ enregistrée pour ${reviewItem.seller}.`
+    );
+    setReviewItem(null);
+    setReviewComment('');
   };
 
   const activeConversation = conversations.find((c) => c.id === activeConvId);
@@ -459,12 +761,16 @@ export default function App() {
 
   return (
     <SafeAreaView style={styles.container}>
-      {/* En-tête */}
       <View style={styles.header}>
         <View>
-          <Text style={styles.brand}>BabySwap</Text>
+          <View style={styles.brandRow}>
+            <Text style={styles.brand}>BabySwap</Text>
+            <View style={styles.cityTag}>
+              <Text style={styles.cityTagText}>{profile.city}</Text>
+            </View>
+          </View>
           <Text style={styles.sub}>
-            Ville : {profile.city} • Taille : {profile.babySize}
+            Taille {profile.babySize} • {apiConnected ? 'API :4000 connectée' : 'Mode local'}
           </Text>
         </View>
 
@@ -489,13 +795,14 @@ export default function App() {
         </View>
       </View>
 
-      {/* ONGLET EXPLORER */}
       {tab === 'explorer' && (
         <>
           <View style={styles.statsRow}>
             <View style={styles.statBox}>
-              <Text style={styles.statNum}>{enriched.length}</Text>
-              <Text style={styles.statLbl}>Articles</Text>
+              <Text style={styles.statNum}>
+                {enriched.filter((x) => x.status === 'Disponible').length}
+              </Text>
+              <Text style={styles.statLbl}>Disponibles</Text>
             </View>
             <View style={styles.statBox}>
               <Text style={styles.statNum}>
@@ -508,8 +815,8 @@ export default function App() {
               <Text style={styles.statLbl}>À {profile.city}</Text>
             </View>
             <View style={styles.statBox}>
-              <Text style={styles.statNum}>{conversations.length}</Text>
-              <Text style={styles.statLbl}>Chats</Text>
+              <Text style={styles.statNum}>{myAvailableItems.length}</Text>
+              <Text style={styles.statLbl}>Mes trocs</Text>
             </View>
             <View style={styles.statBox}>
               <Text style={styles.statNum}>{bundle.length}</Text>
@@ -525,7 +832,12 @@ export default function App() {
             onChangeText={setSearch}
           />
 
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.chipsScroll}>
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            style={styles.chipsScroll}
+            contentContainerStyle={styles.chipsContent}
+          >
             {[
               { id: 'recent', label: 'Plus récents' },
               { id: 'foryou', label: 'Pour toi' },
@@ -547,7 +859,12 @@ export default function App() {
             })}
           </ScrollView>
 
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.chipsScroll}>
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            style={styles.chipsScroll}
+            contentContainerStyle={styles.chipsContent}
+          >
             {SIZES.map((s) => {
               const active = selectedSize === s;
               return (
@@ -562,7 +879,12 @@ export default function App() {
             })}
           </ScrollView>
 
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.chipsScroll}>
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            style={styles.chipsScroll}
+            contentContainerStyle={styles.chipsContent}
+          >
             {CATEGORIES.map((c) => {
               const active = selectedCategory === c;
               return (
@@ -589,16 +911,26 @@ export default function App() {
             renderItem={({ item }) => {
               const inBundle = bundle.some((b) => b.id === item.id);
               const isFav = favorites.includes(item.id);
+              const isAvailable = item.status === 'Disponible';
               return (
                 <TouchableOpacity
                   style={styles.card}
-                  activeOpacity={0.9}
+                  activeOpacity={0.92}
                   onPress={() => setSelectedItem(item)}
                 >
                   <View style={styles.cardTop}>
                     <View style={styles.badges}>
                       <Text style={styles.badgeSize}>{item.size}</Text>
-                      {item.matchScore >= 68 && (
+                      <Text
+                        style={[
+                          styles.badgeStatus,
+                          item.status === 'Réservé' && styles.badgeReserved,
+                          item.status === 'Terminé' && styles.badgeDone,
+                        ]}
+                      >
+                        {item.status}
+                      </Text>
+                      {item.matchScore >= 68 && isAvailable && (
                         <Text style={styles.badgeMatch}>Pour toi • {item.matchScore}%</Text>
                       )}
                       {item.isBundle && <Text style={styles.badgeBundle}>Lot</Text>}
@@ -610,11 +942,23 @@ export default function App() {
                     </TouchableOpacity>
                   </View>
 
-                  <Text style={styles.cardTitle}>{item.title}</Text>
+                  {item.photoUri && (
+                    <Image
+                      source={{ uri: item.photoUri }}
+                      style={styles.cardPhoto}
+                      resizeMode="cover"
+                    />
+                  )}
+
+                  <View style={styles.titlePriceRow}>
+                    <Text style={styles.cardTitle}>{item.title}</Text>
+                    <Text style={styles.price}>{item.price} MAD</Text>
+                  </View>
+
                   <Text style={styles.cardMeta}>
-                    Loc : {item.city} — {item.district} ({item.distanceKm} km) • {item.condition}
+                    {item.city} — {item.district} ({item.distanceKm} km) • {item.seller} ★{' '}
+                    {item.sellerRating}
                   </Text>
-                  <Text style={styles.price}>{item.price} MAD</Text>
 
                   <View style={styles.cardFooter}>
                     <TouchableOpacity
@@ -623,10 +967,19 @@ export default function App() {
                         setTab('map');
                       }}
                     >
-                      <Text style={styles.locLink}>Voir sur la carte</Text>
+                      <Text style={styles.locLink}>Carte</Text>
                     </TouchableOpacity>
 
-                    <View style={{ flexDirection: 'row', gap: 6 }}>
+                    <View style={{ flexDirection: 'row', gap: 6, flexWrap: 'wrap' }}>
+                      {isAvailable && (
+                        <TouchableOpacity
+                          style={styles.swapSmBtn}
+                          onPress={() => openSwapModal(item)}
+                        >
+                          <Text style={styles.swapSmText}>Troquer</Text>
+                        </TouchableOpacity>
+                      )}
+
                       <TouchableOpacity
                         style={styles.chatSmBtn}
                         onPress={() => openChatWithSeller(item)}
@@ -634,14 +987,26 @@ export default function App() {
                         <Text style={styles.chatSmText}>Contacter</Text>
                       </TouchableOpacity>
 
-                      <TouchableOpacity
-                        style={[styles.btnSm, inBundle && styles.btnSmActive]}
-                        onPress={() => toggleBundle(item)}
-                      >
-                        <Text style={[styles.btnSmText, inBundle && styles.btnSmTextActive]}>
-                          {inBundle ? 'Dans le lot ✓' : '+ Lot'}
-                        </Text>
-                      </TouchableOpacity>
+                      {isAvailable ? (
+                        <TouchableOpacity
+                          style={[styles.btnSm, inBundle && styles.btnSmActive]}
+                          onPress={() => toggleBundle(item)}
+                        >
+                          <Text style={[styles.btnSmText, inBundle && styles.btnSmTextActive]}>
+                            {inBundle ? 'En lot ✓' : '+ Lot'}
+                          </Text>
+                        </TouchableOpacity>
+                      ) : (
+                        <TouchableOpacity
+                          style={styles.reviewSmBtn}
+                          onPress={() => {
+                            setReviewItem(item);
+                            setReviewStars(5);
+                          }}
+                        >
+                          <Text style={styles.reviewSmText}>Avis ★</Text>
+                        </TouchableOpacity>
+                      )}
                     </View>
                   </View>
                 </TouchableOpacity>
@@ -651,7 +1016,6 @@ export default function App() {
         </>
       )}
 
-      {/* ONGLET CARTE DE LA VILLE & LOCALISATION DE CHAQUE ARTICLE */}
       {tab === 'map' && (
         <ScrollView contentContainerStyle={{ paddingBottom: 24 }}>
           <View style={styles.radarBanner}>
@@ -661,7 +1025,7 @@ export default function App() {
                   Carte — {onlyMyCityOnMap ? profile.city : 'Toutes les villes'}
                 </Text>
                 <Text style={styles.radarSub}>
-                  {mapItems.length} article(s) affiché(s) avec leur localisation
+                  {mapItems.length} article(s) avec localisation exacte
                 </Text>
               </View>
               <TouchableOpacity
@@ -675,8 +1039,12 @@ export default function App() {
             </View>
           </View>
 
-          {/* Sélecteur rapide de ville */}
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.chipsScroll}>
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            style={styles.chipsScroll}
+            contentContainerStyle={styles.chipsContent}
+          >
             {Object.keys(CITY_LOCS).map((c) => {
               const active = profile.city === c;
               return (
@@ -694,7 +1062,6 @@ export default function App() {
             })}
           </ScrollView>
 
-          {/* Carte interactive */}
           <CityLeafletMap
             center={userLoc}
             items={mapItems}
@@ -702,14 +1069,12 @@ export default function App() {
             onSelectItem={(item) => setSelectedItem(item)}
           />
 
-          {/* Liste des articles de la ville + localisation de chacun */}
           <View style={{ paddingHorizontal: 16 }}>
             <Text style={[styles.sectionTitle, { fontSize: 16, marginBottom: 10 }]}>
               Articles & localisations ({mapItems.length})
             </Text>
 
             {mapItems.map((item) => {
-              const inBundle = bundle.some((b) => b.id === item.id);
               const isFocused = focusedMapItem?.id === item.id;
               return (
                 <View
@@ -723,33 +1088,41 @@ export default function App() {
                     <Text style={styles.distPill}>{item.distanceKm} km</Text>
                   </View>
 
+                  {item.photoUri && (
+                    <Image
+                      source={{ uri: item.photoUri }}
+                      style={styles.mapCardPhoto}
+                      resizeMode="cover"
+                    />
+                  )}
+
                   <Text style={styles.locDetailText}>
                     Localisation : {item.city} — {item.district} ({item.lat.toFixed(4)},{' '}
                     {item.lon.toFixed(4)})
                   </Text>
                   <Text style={styles.cardMeta}>
-                    Taille {item.size} • {item.price} MAD • Parent : {item.seller}
+                    Taille {item.size} • {item.price} MAD • {item.status}
                   </Text>
 
                   <View style={styles.cardFooter}>
                     <TouchableOpacity onPress={() => setFocusedMapItem(item)}>
-                      <Text style={styles.locLink}>Centrer sur carte</Text>
+                      <Text style={styles.locLink}>Centrer</Text>
                     </TouchableOpacity>
 
                     <View style={{ flexDirection: 'row', gap: 6 }}>
+                      {item.status === 'Disponible' && (
+                        <TouchableOpacity
+                          style={styles.swapSmBtn}
+                          onPress={() => openSwapModal(item)}
+                        >
+                          <Text style={styles.swapSmText}>Troquer</Text>
+                        </TouchableOpacity>
+                      )}
                       <TouchableOpacity
                         style={styles.chatSmBtn}
                         onPress={() => openChatWithSeller(item)}
                       >
                         <Text style={styles.chatSmText}>Contacter</Text>
-                      </TouchableOpacity>
-                      <TouchableOpacity
-                        style={[styles.btnSm, inBundle && styles.btnSmActive]}
-                        onPress={() => toggleBundle(item)}
-                      >
-                        <Text style={[styles.btnSmText, inBundle && styles.btnSmTextActive]}>
-                          {inBundle ? 'Dans le lot ✓' : '+ Lot'}
-                        </Text>
                       </TouchableOpacity>
                     </View>
                   </View>
@@ -760,10 +1133,50 @@ export default function App() {
         </ScrollView>
       )}
 
-      {/* ONGLET AJOUTER */}
       {tab === 'add' && (
         <ScrollView contentContainerStyle={styles.form}>
           <Text style={styles.sectionTitle}>Publier un vêtement</Text>
+          <Text style={styles.cardMeta}>
+            Publié sous : {profile.parentName} (synchronisé avec l'API si active)
+          </Text>
+
+          <Text style={styles.label}>Photo du vêtement</Text>
+          <View style={{ flexDirection: 'row', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
+            <TouchableOpacity style={styles.photoPickerBtn} onPress={pickPhotoFromDevice}>
+              <Text style={styles.photoPickerText}>Choisir une photo</Text>
+            </TouchableOpacity>
+            {photoUri && (
+              <TouchableOpacity
+                style={styles.removePhotoBtn}
+                onPress={() => setPhotoUri(null)}
+              >
+                <Text style={styles.removePhotoText}>Supprimer</Text>
+              </TouchableOpacity>
+            )}
+          </View>
+
+          <Text style={[styles.cardMeta, { marginTop: 8 }]}>Ou choisir un visuel rapide :</Text>
+          <View style={[styles.wrapRow, { marginTop: 6 }]}>
+            {SAMPLE_PHOTOS.map((sp) => (
+              <TouchableOpacity
+                key={sp.label}
+                style={[styles.chip, photoUri === sp.uri && styles.chipActive]}
+                onPress={() => setPhotoUri(sp.uri)}
+              >
+                <Text style={[styles.chipText, photoUri === sp.uri && styles.chipTextActive]}>
+                  {sp.label}
+                </Text>
+              </TouchableOpacity>
+            ))}
+          </View>
+
+          {photoUri && (
+            <Image
+              source={{ uri: photoUri }}
+              style={styles.previewPhoto}
+              resizeMode="cover"
+            />
+          )}
 
           <Text style={styles.label}>Titre de l'annonce *</Text>
           <TextInput
@@ -777,12 +1190,12 @@ export default function App() {
           <TextInput
             style={[styles.input, { height: 74, paddingTop: 10 }]}
             multiline
-            placeholder="Matière, marque, état des boutons/pressions..."
+            placeholder="Matière, marque, état..."
             value={description}
             onChangeText={setDescription}
           />
 
-          <Text style={styles.label}>Prix (MAD) *</Text>
+          <Text style={styles.label}>Prix estimé (MAD) *</Text>
           <TextInput
             style={styles.input}
             placeholder="Ex: 85"
@@ -797,7 +1210,7 @@ export default function App() {
               <TextInput style={styles.input} value={city} onChangeText={setCity} />
             </View>
             <View style={{ flex: 1 }}>
-              <Text style={styles.label}>Quartier / Localisation</Text>
+              <Text style={styles.label}>Quartier</Text>
               <TextInput style={styles.input} value={district} onChangeText={setDistrict} />
             </View>
           </View>
@@ -848,7 +1261,12 @@ export default function App() {
               <Text style={styles.label}>Proposer en lot (Bundle)</Text>
               <Text style={styles.cardMeta}>Regroupe plusieurs vêtements dans cette annonce</Text>
             </View>
-            <Switch value={isBundle} onValueChange={setIsBundle} />
+            <Switch
+              value={isBundle}
+              onValueChange={setIsBundle}
+              trackColor={{ false: COLORS.border, true: COLORS.primary }}
+              thumbColor="#FFFFFF"
+            />
           </View>
 
           <TouchableOpacity style={styles.primaryBtn} onPress={publishItem}>
@@ -857,7 +1275,6 @@ export default function App() {
         </ScrollView>
       )}
 
-      {/* ONGLET MESSAGES (CONTACT DES PARENTS) */}
       {tab === 'messages' && (
         <View style={{ flex: 1 }}>
           {!activeConversation ? (
@@ -867,12 +1284,12 @@ export default function App() {
               contentContainerStyle={styles.list}
               ListHeaderComponent={
                 <Text style={[styles.sectionTitle, { marginBottom: 12 }]}>
-                  Discussions avec les parents
+                  Discussions & Offres de troc
                 </Text>
               }
               ListEmptyComponent={
                 <Text style={styles.emptyTxt}>
-                  Aucune discussion. Cliquez sur « Contacter » sur un article pour démarrer.
+                  Aucune discussion. Cliquez sur « Contacter » ou « Troquer » sur un article.
                 </Text>
               }
               renderItem={({ item: conv }) => {
@@ -920,6 +1337,37 @@ export default function App() {
                 contentContainerStyle={styles.list}
                 renderItem={({ item: msg }) => {
                   const isMe = msg.sender === 'Vous';
+                  if (msg.type === 'swap_offer' && msg.swapData) {
+                    return (
+                      <View style={styles.swapOfferCard}>
+                        <Text style={styles.swapOfferHeader}>
+                          Offre de troc • {msg.swapData.status}
+                        </Text>
+                        <Text style={styles.swapOfferBody}>{msg.text}</Text>
+                        {msg.swapData.status === 'En attente' && (
+                          <View style={{ flexDirection: 'row', gap: 8, marginTop: 10 }}>
+                            <TouchableOpacity
+                              style={[styles.btnSm, styles.btnSmActive]}
+                              onPress={() =>
+                                respondToSwapOffer(activeConversation.id, msg.id, 'Acceptée')
+                              }
+                            >
+                              <Text style={styles.btnSmTextActive}>Accepter le troc</Text>
+                            </TouchableOpacity>
+                            <TouchableOpacity
+                              style={styles.rejectSmBtn}
+                              onPress={() =>
+                                respondToSwapOffer(activeConversation.id, msg.id, 'Refusée')
+                              }
+                            >
+                              <Text style={styles.rejectSmText}>Refuser</Text>
+                            </TouchableOpacity>
+                          </View>
+                        )}
+                      </View>
+                    );
+                  }
+
                   return (
                     <View
                       style={[
@@ -973,13 +1421,12 @@ export default function App() {
         </View>
       )}
 
-      {/* ONGLET LOT */}
       {tab === 'bundle' && (
         <View style={{ flex: 1 }}>
           <View style={styles.radarBanner}>
             <Text style={styles.radarTitle}>Mon Lot regroupé</Text>
             <Text style={styles.radarSub}>
-              Astuce : -10 % automatiquement dès 3 articles ajoutés au lot !
+              -10 % dès 3 articles • La validation réserve automatiquement les articles.
             </Text>
           </View>
 
@@ -989,7 +1436,7 @@ export default function App() {
             contentContainerStyle={styles.list}
             ListEmptyComponent={
               <Text style={styles.emptyTxt}>
-                Votre lot est vide. Ajoutez des articles depuis Explorer ou la Carte.
+                Votre lot est vide. Ajoutez des articles depuis Explorer.
               </Text>
             }
             renderItem={({ item }) => (
@@ -1003,7 +1450,7 @@ export default function App() {
                   </TouchableOpacity>
                 </View>
                 <Text style={styles.cardMeta}>
-                  Taille {item.size} • {item.city} ({item.district}) • {item.price} MAD
+                  Taille {item.size} • {item.city} • {item.price} MAD
                 </Text>
               </View>
             )}
@@ -1023,9 +1470,10 @@ export default function App() {
               <TouchableOpacity
                 style={styles.primaryBtn}
                 onPress={() => {
+                  bundle.forEach((b) => updateItemStatus(b.id, 'Réservé'));
                   Alert.alert(
-                    'Lot validé',
-                    `Réservation confirmée pour ${bundle.length} article(s) (${finalTotal} MAD).`
+                    'Lot réservé !',
+                    `${bundle.length} article(s) réservé(s) pour ${finalTotal} MAD. Leur statut est passé à « Réservé ».`
                   );
                   setBundle([]);
                 }}
@@ -1037,19 +1485,25 @@ export default function App() {
         </View>
       )}
 
-      {/* ONGLET PROFIL */}
       {tab === 'profile' && (
         <ScrollView contentContainerStyle={styles.form}>
-          <Text style={styles.sectionTitle}>Profil & Ville</Text>
+          <Text style={styles.sectionTitle}>Compte Parent & Préférences</Text>
 
-          <Text style={styles.label}>Nom affiché</Text>
+          <Text style={styles.label}>Nom du parent</Text>
           <TextInput
             style={styles.input}
             value={profile.parentName}
             onChangeText={(v) => setProfile((p) => ({ ...p, parentName: v }))}
           />
 
-          <Text style={styles.label}>Votre ville (centre de la carte & « Pour toi »)</Text>
+          <Text style={styles.label}>Email</Text>
+          <TextInput
+            style={styles.input}
+            value={profile.email}
+            onChangeText={(v) => setProfile((p) => ({ ...p, email: v }))}
+          />
+
+          <Text style={styles.label}>Ville principale</Text>
           <View style={styles.wrapRow}>
             {Object.keys(CITY_LOCS).map((c) => (
               <TouchableOpacity
@@ -1079,17 +1533,54 @@ export default function App() {
             ))}
           </View>
 
-          <Text style={styles.label}>Budget maximum souhaité (MAD)</Text>
-          <TextInput
-            style={styles.input}
-            keyboardType="numeric"
-            value={String(profile.maxBudget)}
-            onChangeText={(v) => setProfile((p) => ({ ...p, maxBudget: Number(v) || 0 }))}
-          />
+          <Text style={[styles.sectionTitle, { fontSize: 17, marginTop: 22 }]}>
+            Gestion des statuts & Mes annonces
+          </Text>
+          <Text style={styles.cardMeta}>
+            Passe un article réservé à « Terminé » après la remise pour débloquer l'avis ★.
+          </Text>
+
+          {enriched
+            .filter(
+              (it) =>
+                it.seller.toLowerCase() === profile.parentName.toLowerCase() ||
+                it.status !== 'Disponible'
+            )
+            .map((it) => (
+              <View key={it.id} style={[styles.card, { marginTop: 10 }]}>
+                <View style={styles.cardTop}>
+                  <Text style={styles.cardTitle}>{it.title}</Text>
+                  <Text style={styles.badgeSize}>{it.status}</Text>
+                </View>
+                <Text style={styles.cardMeta}>
+                  {it.price} MAD • {it.city}
+                </Text>
+                <View style={{ flexDirection: 'row', gap: 8, marginTop: 10, flexWrap: 'wrap' }}>
+                  {['Disponible', 'Réservé', 'Terminé'].map((st) => (
+                    <TouchableOpacity
+                      key={st}
+                      style={[styles.chip, it.status === st && styles.chipActive]}
+                      onPress={() => updateItemStatus(it.id, st)}
+                    >
+                      <Text style={[styles.chipText, it.status === st && styles.chipTextActive]}>
+                        {st}
+                      </Text>
+                    </TouchableOpacity>
+                  ))}
+                  {it.status === 'Terminé' && (
+                    <TouchableOpacity
+                      style={styles.reviewSmBtn}
+                      onPress={() => setReviewItem(it)}
+                    >
+                      <Text style={styles.reviewSmText}>Noter ★</Text>
+                    </TouchableOpacity>
+                  )}
+                </View>
+              </View>
+            ))}
         </ScrollView>
       )}
 
-      {/* MODAL DÉTAIL D'UN ARTICLE */}
       <Modal
         visible={!!selectedItem}
         animationType="slide"
@@ -1100,8 +1591,18 @@ export default function App() {
           {selectedItem && (
             <View style={styles.modalCard}>
               <View style={styles.modalBody}>
+                {selectedItem.photoUri && (
+                  <Image
+                    source={{ uri: selectedItem.photoUri }}
+                    style={styles.modalPhoto}
+                    resizeMode="cover"
+                  />
+                )}
+
                 <View style={styles.cardTop}>
-                  <Text style={styles.badgeSize}>Taille {selectedItem.size}</Text>
+                  <Text style={styles.badgeSize}>
+                    Taille {selectedItem.size} • {selectedItem.status}
+                  </Text>
                   <Text style={styles.price}>{selectedItem.price} MAD</Text>
                 </View>
 
@@ -1116,6 +1617,17 @@ export default function App() {
                 <Text style={styles.modalDesc}>{selectedItem.description}</Text>
 
                 <View style={styles.modalActions}>
+                  {selectedItem.status === 'Disponible' && (
+                    <TouchableOpacity
+                      style={styles.swapPrimaryBtn}
+                      onPress={() => openSwapModal(selectedItem)}
+                    >
+                      <Text style={styles.primaryBtnText}>
+                        Proposer un troc (échange vêtement)
+                      </Text>
+                    </TouchableOpacity>
+                  )}
+
                   <TouchableOpacity
                     style={styles.secondaryBtn}
                     onPress={() => openChatWithSeller(selectedItem)}
@@ -1125,19 +1637,21 @@ export default function App() {
                     </Text>
                   </TouchableOpacity>
 
-                  <TouchableOpacity
-                    style={styles.primaryBtn}
-                    onPress={() => {
-                      toggleBundle(selectedItem);
-                      setSelectedItem(null);
-                    }}
-                  >
-                    <Text style={styles.primaryBtnText}>
-                      {bundle.some((b) => b.id === selectedItem.id)
-                        ? 'Retirer de mon lot'
-                        : 'Ajouter à mon lot'}
-                    </Text>
-                  </TouchableOpacity>
+                  {selectedItem.status === 'Disponible' && (
+                    <TouchableOpacity
+                      style={styles.primaryBtn}
+                      onPress={() => {
+                        toggleBundle(selectedItem);
+                        setSelectedItem(null);
+                      }}
+                    >
+                      <Text style={styles.primaryBtnText}>
+                        {bundle.some((b) => b.id === selectedItem.id)
+                          ? 'Retirer de mon lot'
+                          : 'Ajouter à mon lot'}
+                      </Text>
+                    </TouchableOpacity>
+                  )}
 
                   <TouchableOpacity
                     style={{ alignItems: 'center', marginTop: 12 }}
@@ -1152,7 +1666,118 @@ export default function App() {
         </View>
       </Modal>
 
-      {/* Barre de navigation */}
+      <Modal
+        visible={!!swapTargetItem}
+        animationType="slide"
+        transparent
+        onRequestClose={() => setSwapTargetItem(null)}
+      >
+        <View style={styles.modalOverlay}>
+          {swapTargetItem && (
+            <View style={styles.modalCard}>
+              <View style={styles.modalBody}>
+                <Text style={styles.modalTitle}>Proposer un troc</Text>
+                <Text style={styles.cardMeta}>
+                  En échange de : {swapTargetItem.title} ({swapTargetItem.price} MAD)
+                </Text>
+
+                <Text style={styles.label}>Choisis un de tes vêtements à échanger :</Text>
+                {myAvailableItems.map((myIt) => {
+                  const selected = selectedMySwapId === myIt.id;
+                  return (
+                    <TouchableOpacity
+                      key={myIt.id}
+                      style={[
+                        styles.card,
+                        { marginBottom: 8 },
+                        selected && { borderColor: COLORS.primary, borderWidth: 2 },
+                      ]}
+                      onPress={() => setSelectedMySwapId(myIt.id)}
+                    >
+                      <Text style={styles.cardTitle}>{myIt.title}</Text>
+                      <Text style={styles.cardMeta}>
+                        Taille {myIt.size} • Valeur {myIt.price} MAD
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })}
+
+                <Text style={styles.label}>Complément éventuel en MAD (0 si échange sec)</Text>
+                <TextInput
+                  style={styles.input}
+                  keyboardType="numeric"
+                  value={swapCashTopUp}
+                  onChangeText={setSwapCashTopUp}
+                />
+
+                <TouchableOpacity style={styles.primaryBtn} onPress={submitSwapOffer}>
+                  <Text style={styles.primaryBtnText}>Envoyer la proposition dans le Chat</Text>
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                  style={{ alignItems: 'center', marginTop: 12 }}
+                  onPress={() => setSwapTargetItem(null)}
+                >
+                  <Text style={{ color: COLORS.textSub, fontWeight: '700' }}>Annuler</Text>
+                </TouchableOpacity>
+              </View>
+            </View>
+          )}
+        </View>
+      </Modal>
+
+      <Modal
+        visible={!!reviewItem}
+        animationType="slide"
+        transparent
+        onRequestClose={() => setReviewItem(null)}
+      >
+        <View style={styles.modalOverlay}>
+          {reviewItem && (
+            <View style={styles.modalCard}>
+              <View style={styles.modalBody}>
+                <Text style={styles.modalTitle}>Noter {reviewItem.seller}</Text>
+                <Text style={styles.cardMeta}>Article : {reviewItem.title}</Text>
+
+                <View style={{ flexDirection: 'row', gap: 10, marginVertical: 14 }}>
+                  {[1, 2, 3, 4, 5].map((star) => (
+                    <TouchableOpacity
+                      key={star}
+                      style={[styles.chip, reviewStars === star && styles.chipActive]}
+                      onPress={() => setReviewStars(star)}
+                    >
+                      <Text
+                        style={[styles.chipText, reviewStars === star && styles.chipTextActive]}
+                      >
+                        {star} ★
+                      </Text>
+                    </TouchableOpacity>
+                  ))}
+                </View>
+
+                <TextInput
+                  style={styles.input}
+                  placeholder="Commentaire sur l'échange..."
+                  value={reviewComment}
+                  onChangeText={setReviewComment}
+                />
+
+                <TouchableOpacity style={styles.primaryBtn} onPress={submitReview}>
+                  <Text style={styles.primaryBtnText}>Publier l'avis</Text>
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                  style={{ alignItems: 'center', marginTop: 12 }}
+                  onPress={() => setReviewItem(null)}
+                >
+                  <Text style={{ color: COLORS.textSub, fontWeight: '700' }}>Fermer</Text>
+                </TouchableOpacity>
+              </View>
+            </View>
+          )}
+        </View>
+      </Modal>
+
       <View style={styles.tabBar}>
         {[
           { id: 'explorer', label: 'Explorer' },
@@ -1161,15 +1786,33 @@ export default function App() {
           { id: 'messages', label: `Chat (${conversations.length})` },
           { id: 'bundle', label: `Lot (${bundle.length})` },
           { id: 'profile', label: 'Profil' },
-        ].map((t) => (
-          <TouchableOpacity key={t.id} style={styles.tabItem} onPress={() => setTab(t.id)}>
-            <Text style={[styles.tabLabel, tab === t.id && styles.tabLabelActive]}>{t.label}</Text>
-          </TouchableOpacity>
-        ))}
+        ].map((t) => {
+          const active = tab === t.id;
+          return (
+            <TouchableOpacity
+              key={t.id}
+              style={[styles.tabItem, active && styles.tabItemActive]}
+              onPress={() => setTab(t.id)}
+            >
+              <Text style={[styles.tabLabel, active && styles.tabLabelActive]}>{t.label}</Text>
+            </TouchableOpacity>
+          );
+        })}
       </View>
     </SafeAreaView>
   );
 }
+
+const CARD_SHADOW = Platform.select({
+  web: { boxShadow: '0 2px 10px rgba(17, 24, 39, 0.04)' },
+  default: {
+    shadowColor: '#111827',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.05,
+    shadowRadius: 6,
+    elevation: 2,
+  },
+});
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: COLORS.bg },
@@ -1178,49 +1821,67 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     alignItems: 'center',
     paddingHorizontal: 16,
-    paddingTop: 16,
-    paddingBottom: 10,
+    paddingTop: 14,
+    paddingBottom: 12,
+    backgroundColor: COLORS.surface,
+    borderBottomWidth: 1,
+    borderBottomColor: COLORS.border,
   },
-  brand: { fontSize: 25, fontWeight: '900', color: COLORS.primaryDark },
-  sub: { fontSize: 12, color: COLORS.textSub },
+  brandRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  brand: { fontSize: 22, fontWeight: '800', color: COLORS.primaryDark, letterSpacing: -0.4 },
+  cityTag: {
+    backgroundColor: COLORS.primaryLight,
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    borderRadius: 999,
+  },
+  cityTagText: { fontSize: 11, fontWeight: '700', color: COLORS.primary },
+  sub: { fontSize: 11, color: COLORS.muted, marginTop: 2 },
   headerActions: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   iconPill: {
-    backgroundColor: COLORS.surface,
+    backgroundColor: COLORS.surfaceAlt,
     borderWidth: 1,
     borderColor: COLORS.border,
     paddingHorizontal: 10,
     paddingVertical: 7,
-    borderRadius: 18,
+    borderRadius: 999,
   },
   iconPillDanger: { backgroundColor: COLORS.danger, borderColor: COLORS.danger },
   iconPillText: { fontSize: 12, fontWeight: '700', color: COLORS.text },
   forYouBtn: {
     backgroundColor: COLORS.indigoLight,
-    paddingHorizontal: 13,
+    paddingHorizontal: 12,
     paddingVertical: 7,
-    borderRadius: 18,
+    borderRadius: 999,
     borderWidth: 1,
     borderColor: '#C7D2FE',
   },
   forYouBtnActive: { backgroundColor: COLORS.indigo, borderColor: COLORS.indigo },
   forYouText: { color: COLORS.indigo, fontWeight: '700', fontSize: 12 },
   forYouTextActive: { color: '#FFF' },
-  statsRow: { flexDirection: 'row', gap: 8, paddingHorizontal: 16, marginBottom: 10 },
+  statsRow: {
+    flexDirection: 'row',
+    gap: 8,
+    paddingHorizontal: 16,
+    marginTop: 12,
+    marginBottom: 10,
+  },
   statBox: {
     flex: 1,
     backgroundColor: COLORS.surface,
-    paddingVertical: 8,
+    paddingVertical: 9,
     borderRadius: 12,
     alignItems: 'center',
     borderWidth: 1,
     borderColor: COLORS.border,
+    ...CARD_SHADOW,
   },
-  statNum: { fontSize: 15, fontWeight: '800', color: COLORS.text },
-  statLbl: { fontSize: 11, color: COLORS.textSub },
+  statNum: { fontSize: 15, fontWeight: '800', color: COLORS.primaryDark },
+  statLbl: { fontSize: 11, color: COLORS.muted, marginTop: 1 },
   search: {
     backgroundColor: COLORS.surface,
     marginHorizontal: 16,
-    marginBottom: 8,
+    marginBottom: 10,
     paddingHorizontal: 14,
     height: 42,
     borderRadius: 12,
@@ -1228,26 +1889,35 @@ const styles = StyleSheet.create({
     borderColor: COLORS.border,
     color: COLORS.text,
   },
-  chipsScroll: { paddingLeft: 16, marginBottom: 8, maxHeight: 38 },
+  chipsScroll: {
+    minHeight: 42,
+    maxHeight: 46,
+    marginBottom: 8,
+    flexGrow: 0,
+    flexShrink: 0,
+  },
+  chipsContent: {
+    paddingHorizontal: 16,
+    alignItems: 'center',
+    gap: 8,
+  },
   wrapRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   sortChip: {
     backgroundColor: COLORS.surfaceAlt,
     paddingHorizontal: 12,
     paddingVertical: 6,
-    borderRadius: 16,
-    marginRight: 8,
+    borderRadius: 999,
     borderWidth: 1,
     borderColor: COLORS.border,
   },
-  sortChipActive: { backgroundColor: COLORS.text, borderColor: COLORS.text },
+  sortChipActive: { backgroundColor: COLORS.primaryDark, borderColor: COLORS.primaryDark },
   sortChipText: { fontSize: 12, fontWeight: '600', color: COLORS.textSub },
   sortChipTextActive: { color: '#FFF' },
   chip: {
     backgroundColor: COLORS.surface,
     paddingHorizontal: 13,
     paddingVertical: 6,
-    borderRadius: 18,
-    marginRight: 8,
+    borderRadius: 999,
     borderWidth: 1,
     borderColor: COLORS.border,
   },
@@ -1258,25 +1928,69 @@ const styles = StyleSheet.create({
     backgroundColor: COLORS.surface,
     paddingHorizontal: 12,
     paddingVertical: 5,
-    borderRadius: 16,
-    marginRight: 8,
+    borderRadius: 999,
     borderWidth: 1,
     borderColor: COLORS.border,
   },
   chipOutlineActive: { backgroundColor: COLORS.primaryLight, borderColor: COLORS.primary },
   chipOutlineText: { fontSize: 12, color: COLORS.textSub, fontWeight: '600' },
   chipOutlineTextActive: { color: COLORS.primaryDark, fontWeight: '700' },
-  list: { paddingHorizontal: 16, paddingBottom: 24 },
+  list: { paddingHorizontal: 16, paddingTop: 4, paddingBottom: 24 },
   card: {
     backgroundColor: COLORS.surface,
-    padding: 14,
+    padding: 15,
     borderRadius: 16,
     marginBottom: 12,
     borderWidth: 1,
     borderColor: COLORS.border,
+    ...CARD_SHADOW,
   },
+  cardPhoto: {
+    width: '100%',
+    height: 170,
+    borderRadius: 12,
+    marginTop: 10,
+    backgroundColor: COLORS.surfaceAlt,
+  },
+  mapCardPhoto: {
+    width: '100%',
+    height: 135,
+    borderRadius: 12,
+    marginTop: 10,
+    backgroundColor: COLORS.surfaceAlt,
+  },
+  modalPhoto: {
+    width: '100%',
+    height: 190,
+    borderRadius: 14,
+    marginBottom: 12,
+    backgroundColor: COLORS.surfaceAlt,
+  },
+  previewPhoto: {
+    width: '100%',
+    height: 185,
+    borderRadius: 14,
+    marginTop: 12,
+    backgroundColor: COLORS.surfaceAlt,
+  },
+  photoPickerBtn: {
+    backgroundColor: COLORS.primaryLight,
+    borderWidth: 1,
+    borderColor: COLORS.primary,
+    paddingHorizontal: 14,
+    paddingVertical: 9,
+    borderRadius: 12,
+  },
+  photoPickerText: { color: COLORS.primaryDark, fontWeight: '700', fontSize: 13 },
+  removePhotoBtn: {
+    backgroundColor: COLORS.dangerLight,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+    borderRadius: 12,
+  },
+  removePhotoText: { color: COLORS.danger, fontWeight: '700', fontSize: 13 },
   cardTop: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 8 },
-  badges: { flexDirection: 'row', flexWrap: 'wrap', gap: 5, flex: 1 },
+  badges: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, flex: 1 },
   badgeSize: {
     backgroundColor: COLORS.primaryLight,
     color: COLORS.primaryDark,
@@ -1284,8 +1998,19 @@ const styles = StyleSheet.create({
     fontSize: 11,
     paddingHorizontal: 9,
     paddingVertical: 3,
-    borderRadius: 10,
+    borderRadius: 999,
   },
+  badgeStatus: {
+    backgroundColor: '#DCFCE7',
+    color: '#166534',
+    fontWeight: '700',
+    fontSize: 11,
+    paddingHorizontal: 9,
+    paddingVertical: 3,
+    borderRadius: 999,
+  },
+  badgeReserved: { backgroundColor: COLORS.warningLight, color: COLORS.warning },
+  badgeDone: { backgroundColor: COLORS.surfaceAlt, color: COLORS.textSub },
   badgeMatch: {
     backgroundColor: COLORS.indigoLight,
     color: COLORS.indigo,
@@ -1293,74 +2018,106 @@ const styles = StyleSheet.create({
     fontSize: 11,
     paddingHorizontal: 9,
     paddingVertical: 3,
-    borderRadius: 10,
+    borderRadius: 999,
   },
   badgeBundle: {
     backgroundColor: COLORS.secondaryLight,
-    color: '#B45309',
+    color: COLORS.secondary,
     fontWeight: '700',
     fontSize: 11,
     paddingHorizontal: 9,
     paddingVertical: 3,
-    borderRadius: 10,
+    borderRadius: 999,
   },
-  price: { fontSize: 16, fontWeight: '800', color: COLORS.primary, marginTop: 4 },
-  cardTitle: { fontSize: 15, fontWeight: '700', color: COLORS.text, marginTop: 6, flex: 1 },
-  cardMeta: { fontSize: 12, color: COLORS.textSub, marginTop: 3 },
-  locDetailText: { fontSize: 12, fontWeight: '700', color: COLORS.primaryDark, marginTop: 4 },
+  titlePriceRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'flex-start',
+    gap: 10,
+    marginTop: 10,
+  },
+  price: { fontSize: 15, fontWeight: '800', color: COLORS.primary },
+  cardTitle: { fontSize: 15, fontWeight: '700', color: COLORS.text, flex: 1 },
+  cardMeta: { fontSize: 12, color: COLORS.textSub, marginTop: 4 },
+  locDetailText: { fontSize: 12, fontWeight: '700', color: COLORS.primaryDark, marginTop: 5 },
   locLink: { fontSize: 12, fontWeight: '700', color: COLORS.indigo },
   cardFooter: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    marginTop: 10,
+    marginTop: 12,
     paddingTop: 10,
     borderTopWidth: 1,
     borderTopColor: COLORS.border,
   },
+  swapSmBtn: {
+    backgroundColor: COLORS.secondaryLight,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 999,
+  },
+  swapSmText: { color: COLORS.secondary, fontWeight: '700', fontSize: 12 },
   chatSmBtn: {
     backgroundColor: COLORS.primaryLight,
     paddingHorizontal: 10,
     paddingVertical: 6,
-    borderRadius: 16,
+    borderRadius: 999,
   },
   chatSmText: { color: COLORS.primaryDark, fontWeight: '700', fontSize: 12 },
+  reviewSmBtn: {
+    backgroundColor: COLORS.warningLight,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 999,
+  },
+  reviewSmText: { color: COLORS.warning, fontWeight: '700', fontSize: 12 },
   btnSm: {
     borderWidth: 1,
     borderColor: COLORS.primary,
     paddingHorizontal: 12,
     paddingVertical: 6,
-    borderRadius: 16,
+    borderRadius: 999,
   },
   btnSmActive: { backgroundColor: COLORS.primary },
   btnSmText: { color: COLORS.primary, fontWeight: '700', fontSize: 12 },
   btnSmTextActive: { color: '#FFF' },
+  rejectSmBtn: {
+    backgroundColor: COLORS.dangerLight,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 999,
+  },
+  rejectSmText: { color: COLORS.danger, fontWeight: '700', fontSize: 12 },
   radarBanner: {
     backgroundColor: COLORS.primaryLight,
     marginHorizontal: 16,
+    marginTop: 12,
     marginBottom: 10,
-    padding: 12,
+    padding: 13,
     borderRadius: 14,
+    borderWidth: 1,
+    borderColor: '#CFE5E1',
   },
   radarTitle: { fontSize: 14, fontWeight: '800', color: COLORS.primaryDark },
   radarSub: { fontSize: 12, color: COLORS.textSub, marginTop: 2 },
   toggleCityBtn: {
     backgroundColor: COLORS.surface,
-    paddingHorizontal: 10,
+    paddingHorizontal: 11,
     paddingVertical: 6,
-    borderRadius: 12,
+    borderRadius: 10,
     borderWidth: 1,
     borderColor: COLORS.border,
   },
   toggleCityText: { fontSize: 12, fontWeight: '700', color: COLORS.primaryDark },
   mapBox: {
-    height: 250,
+    height: 245,
     marginHorizontal: 16,
     marginBottom: 14,
     borderRadius: 16,
     overflow: 'hidden',
     borderWidth: 1,
     borderColor: COLORS.border,
+    ...CARD_SHADOW,
   },
   distPill: {
     backgroundColor: COLORS.primaryLight,
@@ -1369,7 +2126,7 @@ const styles = StyleSheet.create({
     fontSize: 12,
     paddingHorizontal: 10,
     paddingVertical: 3,
-    borderRadius: 12,
+    borderRadius: 999,
   },
   form: { padding: 16, paddingBottom: 32 },
   sectionTitle: { fontSize: 20, fontWeight: '800', color: COLORS.text, marginBottom: 4 },
@@ -1388,6 +2145,11 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     alignItems: 'center',
     marginTop: 14,
+    backgroundColor: COLORS.surface,
+    padding: 12,
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: COLORS.border,
   },
   chatHeader: {
     flexDirection: 'row',
@@ -1397,16 +2159,23 @@ const styles = StyleSheet.create({
     borderBottomWidth: 1,
     borderBottomColor: COLORS.border,
   },
+  swapOfferCard: {
+    backgroundColor: COLORS.secondaryLight,
+    borderWidth: 1,
+    borderColor: '#E9C3AB',
+    padding: 12,
+    borderRadius: 14,
+    marginBottom: 10,
+  },
+  swapOfferHeader: { fontSize: 12, fontWeight: '800', color: COLORS.secondary, marginBottom: 4 },
+  swapOfferBody: { fontSize: 13, color: COLORS.text, fontWeight: '600' },
   msgBubble: {
     maxWidth: '80%',
     padding: 12,
     borderRadius: 14,
     marginBottom: 10,
   },
-  msgBubbleMe: {
-    alignSelf: 'flex-end',
-    backgroundColor: COLORS.primary,
-  },
+  msgBubbleMe: { alignSelf: 'flex-end', backgroundColor: COLORS.primary },
   msgBubbleOther: {
     alignSelf: 'flex-start',
     backgroundColor: COLORS.surface,
@@ -1419,7 +2188,7 @@ const styles = StyleSheet.create({
     backgroundColor: COLORS.surface,
     borderWidth: 1,
     borderColor: COLORS.border,
-    borderRadius: 16,
+    borderRadius: 999,
     paddingHorizontal: 12,
     justifyContent: 'center',
     marginRight: 8,
@@ -1451,18 +2220,27 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   sendBtnText: { color: '#FFF', fontWeight: '700', fontSize: 13 },
+  swapPrimaryBtn: {
+    backgroundColor: COLORS.secondary,
+    height: 46,
+    borderRadius: 14,
+    justifyContent: 'center',
+    alignItems: 'center',
+    marginTop: 10,
+  },
   primaryBtn: {
     backgroundColor: COLORS.primary,
     height: 46,
     borderRadius: 14,
     justifyContent: 'center',
     alignItems: 'center',
-    marginTop: 14,
+    marginTop: 10,
   },
   primaryBtnText: { color: '#FFF', fontWeight: '700', fontSize: 14 },
   secondaryBtn: {
     borderWidth: 1.5,
     borderColor: COLORS.primary,
+    backgroundColor: COLORS.primaryLight,
     height: 44,
     borderRadius: 14,
     justifyContent: 'center',
@@ -1480,7 +2258,7 @@ const styles = StyleSheet.create({
   totalTxt: { fontSize: 17, fontWeight: '800', color: COLORS.text, marginTop: 4 },
   modalOverlay: {
     flex: 1,
-    backgroundColor: 'rgba(15, 23, 42, 0.55)',
+    backgroundColor: 'rgba(17, 24, 39, 0.55)',
     justifyContent: 'flex-end',
   },
   modalCard: {
@@ -1492,15 +2270,17 @@ const styles = StyleSheet.create({
   modalBody: { padding: 20 },
   modalTitle: { fontSize: 19, fontWeight: '800', color: COLORS.text, marginTop: 8 },
   modalDesc: { fontSize: 13, color: COLORS.textSub, marginTop: 10, lineHeight: 19 },
-  modalActions: { marginTop: 14 },
+  modalActions: { marginTop: 12 },
   tabBar: {
     flexDirection: 'row',
     backgroundColor: COLORS.surface,
     borderTopWidth: 1,
     borderTopColor: COLORS.border,
-    paddingVertical: 10,
+    paddingVertical: 8,
+    paddingHorizontal: 6,
   },
-  tabItem: { flex: 1, alignItems: 'center' },
-  tabLabel: { fontSize: 12, fontWeight: '600', color: COLORS.muted },
+  tabItem: { flex: 1, alignItems: 'center', paddingVertical: 6, borderRadius: 10 },
+  tabItemActive: { backgroundColor: COLORS.primaryLight },
+  tabLabel: { fontSize: 11, fontWeight: '600', color: COLORS.muted },
   tabLabelActive: { color: COLORS.primaryDark, fontWeight: '800' },
 });
